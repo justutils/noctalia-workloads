@@ -1,0 +1,33 @@
+# noctalia-workloads
+
+A [Noctalia](https://github.com/noctalia-dev/noctalia-shell) plugin that lists local containers, local VMs and Proxmox guests in one panel, with start/stop and a ready-connected terminal.
+
+- Sources: Docker, Podman, libvirt (`virsh`), Proxmox VE API (QEMU VMs and LXC). Each source can be switched off in the plugin settings.
+- Bar widget: server icon with the number of running workloads. Left click opens the panel, right click refreshes.
+- Panel: live search, grouped by host, kind icon, start/stop, terminal button.
+- Terminal: `docker/podman exec` for containers, `ssh` for libvirt VMs and Proxmox guests (IP read from the API or libvirt).
+- Docker and libvirt are queried only while their systemd unit is already active, so the plugin never wakes a socket-activated daemon.
+
+## Install
+
+Clone the repo and add the `workloads` folder as a local source:
+
+```sh
+git clone https://github.com/justutils/noctalia-workloads
+noctalia msg plugins source add workloads path "$PWD/noctalia-workloads"
+noctalia msg plugins enable justutils/workloads
+```
+
+Then add `justutils/workloads:status` to a bar section.
+
+## Proxmox
+
+Set `proxmox_url` (e.g. `https://pve.lan:8006`) and `proxmox_token_command`, a command that prints the API token as `user@realm!tokenid=secret` (e.g. `pass show pve/token`). The token is kept in memory only and never written to the configuration. Enable `proxmox_insecure` for self-signed certificates.
+
+## Requirements
+
+`docker` and/or `podman`, `virsh`, `ssh` as needed; each source is skipped when its tool is missing.
+
+## License
+
+MIT

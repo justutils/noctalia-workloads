@@ -1,0 +1,595 @@
+--!nonstrict
+-- Backend of Workloads. One singleton collects containers (docker, podman),
+-- libvirt VMs and Proxmox guests into a single list and runs the actions. The
+-- widget and the panel only talk to it through noctalia.state.
+
+local SNAPSHOT_KEY = "wl_snapshot"
+local COMMAND_KEY = "wl_command"
+
+local snapshot = {
+  revision = 0,
+  updatedAt = 0,
+  loading = true,
+  items = {},
+  errors = {},
+  running = 0,
+  total = 0,
+}
+
+local sources = {} -- name -> { items = {...}, error = string? }
+local refreshing = false
+local fastUntilMs = 0
+local cachedToken = ""
+local tokenRetryAtMs = 0
+local panelOpen = false
+local lastRequestId = nil
+
+local function trim(value)
+  return noctalia.string.trim(tostring(value or ""))
+end
+
+local function cfgString(key, fallback)
+  local value = noctalia.getConfig(key)
+  if type(value) == "string" and trim(value) ~= "" then
+    return trim(value)
+  end
+  return fallback
+end
+
+local function cfgBool(key, fallback)
+  local value = noctalia.getConfig(key)
+  if type(value) == "boolean" then
+    return value
+  end
+  return fallback
+end
+
+local function shellQuote(value)
+  return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+local function shellJoin(args)
+  local quoted = {}
+  for _, value in ipairs(args) do
+    table.insert(quoted, shellQuote(value))
+  end
+  return table.concat(quoted, " ")
+end
+
+-- ── snapshot ────────────────────────────────────────────────────────────────
+
+local function publish()
+  local items = {}
+  local errors = {}
+  for name, source in pairs(sources) do
+    for _, item in ipairs(source.items or {}) do
+      table.insert(items, item)
+    end
+    if source.error ~= nil and source.error ~= "" then
+      errors[name] = source.error
+    end
+  end
+  -- "locale" first, then the other hosts alphabetically; by name inside a host
+  table.sort(items, function(a, b)
+    if a.host ~= b.host then
+      if a.host == "locale" then
+        return true
+      elseif b.host == "locale" then
+        return false
+      end
+      return a.host < b.host
+    end
+    return string.lower(a.name) < string.lower(b.name)
+  end)
+  local running = 0
+  for _, item in ipairs(items) do
+    if item.running then
+      running += 1
+    end
+  end
+  snapshot.items = items
+  snapshot.errors = errors
+  snapshot.running = running
+  snapshot.total = #items
+  snapshot.loading = false
+  snapshot.updatedAt = os.time()
+  snapshot.revision += 1
+  noctalia.state.set(SNAPSHOT_KEY, snapshot)
+end
+
+local function findItem(key)
+  for _, item in ipairs(snapshot.items) do
+    if item.key == key then
+      return item
+    end
+  end
+  return nil
+end
+
+-- ── helpers for sources that may be missing or switched off ────────────────
+
+-- docker and libvirt are socket-activated on many systems: polling them while
+-- they are stopped would start them every few seconds. So they are only asked
+-- when one of their units is already active; otherwise the source stays quiet.
+local function anyUnitActive(units, callback)
+  local index = 1
+  local function try()
+    local unit = units[index]
+    if unit == nil then
+      callback(false)
+      return
+    end
+    index += 1
+    local started = noctalia.runAsync({ "systemctl", "is-active", "--quiet", unit }, function(result)
+      if result ~= nil and result.exitCode == 0 then
+        callback(true)
+      else
+        try()
+      end
+    end, 3000)
+    if not started then
+      try()
+    end
+  end
+  try()
+end
+
+-- ── docker / podman ─────────────────────────────────────────────────────────
+
+local function queryEngine(bin, done)
+  local started = noctalia.runAsync({ bin, "ps", "-a", "--format", "{{json .}}" }, function(result)
+    local items = {}
+    if result == nil or result.exitCode ~= 0 or result.timedOut then
+      -- a daemon that is down or a missing permission is not an error worth
+      -- a red icon: the source just has nothing to show
+      noctalia.log(`workloads: {bin} ps failed: {trim(result and result.stderr or "")}`)
+    else
+      for line in (result.stdout .. "\n"):gmatch("(.-)\n") do
+        line = trim(line)
+        if line ~= "" then
+          local row = noctalia.json.decode(line)
+          if type(row) == "table" then
+            local ports = tostring(row.Ports or "")
+            local hostPort = ports:match(":(%d+)%->")
+            local id = tostring(row.ID or row.Id or "")
+            table.insert(items, {
+              key = `{bin}:{id}`,
+              source = bin,
+              kind = bin,
+              id = id,
+              name = tostring(row.Names or id),
+              host = "locale",
+              running = tostring(row.State or "") == "running",
+              detail = hostPort or tostring(row.Image or ""),
+            })
+          end
+        end
+      end
+    end
+    sources[bin] = { items = items, error = "" }
+    done()
+  end, 10000)
+  if not started then
+    sources[bin] = { items = {}, error = "" }
+    done()
+  end
+end
+
+local function refreshEngine(bin, done)
+  if not noctalia.commandExists(bin) then
+    sources[bin] = { items = {}, error = "" }
+    done()
+    return
+  end
+  if bin == "docker" and noctalia.getenv("DOCKER_HOST") == nil then
+    anyUnitActive({ "docker.service" }, function(active)
+      if active then
+        queryEngine(bin, done)
+      else
+        sources[bin] = { items = {}, error = "" }
+        done()
+      end
+    end)
+    return
+  end
+  queryEngine(bin, done)
+end
+
+-- ── libvirt ─────────────────────────────────────────────────────────────────
+
+local function libvirtUri()
+  return cfgString("libvirt_uri", "qemu:///system")
+end
+
+local function queryLibvirt(done)
+  local started = noctalia.runAsync({ "virsh", "-c", libvirtUri(), "list", "--all" }, function(result)
+    local items = {}
+    if result == nil or result.exitCode ~= 0 or result.timedOut then
+      noctalia.log(`workloads: virsh list failed: {trim(result and result.stderr or "")}`)
+    else
+      for line in (result.stdout .. "\n"):gmatch("(.-)\n") do
+        local id, name, state = line:match("^%s*([%-%d]+)%s+(%S+)%s+(.-)%s*$")
+        if id ~= nil and name ~= nil then
+          table.insert(items, {
+            key = `libvirt:{name}`,
+            source = "libvirt",
+            kind = "vm",
+            id = name,
+            name = name,
+            host = "locale",
+            running = state == "running",
+            detail = "",
+          })
+        end
+      end
+    end
+    sources.libvirt = { items = items, error = "" }
+    done()
+  end, 10000)
+  if not started then
+    sources.libvirt = { items = {}, error = "" }
+    done()
+  end
+end
+
+local function refreshLibvirt(done)
+  if not noctalia.commandExists("virsh") then
+    sources.libvirt = { items = {}, error = "" }
+    done()
+    return
+  end
+  -- only the system connection is socket-activated; a session one is just asked
+  if libvirtUri():find("/system", 1, true) == nil then
+    queryLibvirt(done)
+    return
+  end
+  anyUnitActive({ "libvirtd.service", "virtqemud.service" }, function(active)
+    if active then
+      queryLibvirt(done)
+    else
+      sources.libvirt = { items = {}, error = "" }
+      done()
+    end
+  end)
+end
+
+-- ── Proxmox ─────────────────────────────────────────────────────────────────
+
+local function proxmoxBase()
+  if not cfgBool("proxmox_enabled", true) then
+    return nil
+  end
+  local url = cfgString("proxmox_url", "")
+  if url == "" then
+    return nil
+  end
+  return (url:gsub("/+$", ""))
+end
+
+-- The token comes from a command the user configures (pass, secret-tool...):
+-- it never sits in the config or in the repo, and is kept in memory only.
+local function withToken(callback)
+  if cachedToken ~= "" then
+    callback(cachedToken, nil)
+    return
+  end
+  local command = cfgString("proxmox_token_command", "")
+  if command == "" then
+    callback(nil, "proxmox_token_command is not set")
+    return
+  end
+  -- a failing command (locked password store, missing tool) is not retried at
+  -- every poll: that would pop a passphrase prompt every few seconds
+  if noctalia.nowMs() < tokenRetryAtMs then
+    callback(nil, "the token command failed, retrying later")
+    return
+  end
+  local started = noctalia.runAsync(command, function(result)
+    local token = trim(result and result.stdout or "")
+    if result == nil or result.exitCode ~= 0 or token == "" then
+      tokenRetryAtMs = noctalia.nowMs() + 60000
+      callback(nil, "the token command failed")
+      return
+    end
+    cachedToken = token
+    callback(token, nil)
+  end, 15000)
+  if not started then
+    tokenRetryAtMs = noctalia.nowMs() + 60000
+    callback(nil, "could not run the token command")
+  end
+end
+
+local function proxmoxRequest(method, path, callback)
+  local base = proxmoxBase()
+  if base == nil then
+    callback(false, 0, nil)
+    return
+  end
+  withToken(function(token, err)
+    if token == nil then
+      callback(false, 0, err)
+      return
+    end
+    local sent = noctalia.http({
+      url = base .. "/api2/json" .. path,
+      method = method,
+      headers = { "Authorization: PVEAPIToken=" .. token },
+      allow_insecure_tls = cfgBool("proxmox_insecure", false),
+    }, function(response)
+      if response.status == 401 or response.status == 403 then
+        cachedToken = "" -- reread the token next time: it may have been rotated
+      end
+      callback(response.ok and response.status >= 200 and response.status < 300, response.status, response.body)
+    end)
+    if not sent then
+      callback(false, 0, "request not sent")
+    end
+  end)
+end
+
+local function refreshProxmox(done)
+  if proxmoxBase() == nil then
+    sources.proxmox = { items = {}, error = "" }
+    done()
+    return
+  end
+  proxmoxRequest("GET", "/cluster/resources?type=vm", function(ok, status, body)
+    local items = {}
+    local err = ""
+    if not ok then
+      err = status == 0 and tostring(body or "Proxmox not reachable") or `Proxmox answered {status}`
+    else
+      local decoded = noctalia.json.decode(body)
+      local rows = type(decoded) == "table" and decoded.data or nil
+      if type(rows) ~= "table" then
+        err = "unexpected Proxmox answer"
+      else
+        for _, r in ipairs(rows) do
+          if (r.type == "qemu" or r.type == "lxc") and r.template ~= 1 then
+            local vmid = tonumber(r.vmid) or 0
+            table.insert(items, {
+              key = `pve:{r.type}/{vmid}`,
+              source = "proxmox",
+              kind = r.type == "qemu" and "vm" or "lxc",
+              id = tostring(vmid),
+              name = tostring(r.name or `{r.type}-{vmid}`),
+              host = tostring(r.node or "proxmox"),
+              node = tostring(r.node or ""),
+              ptype = tostring(r.type),
+              running = r.status == "running",
+              detail = `#{vmid}`,
+            })
+          end
+        end
+      end
+    end
+    sources.proxmox = { items = items, error = err }
+    done()
+  end)
+end
+
+local function firstIpv4(decoded, ptype)
+  local function usable(ip)
+    return ip ~= nil and ip ~= "" and ip:sub(1, 4) ~= "127." and ip:sub(1, 8) ~= "169.254."
+  end
+  local data = type(decoded) == "table" and decoded.data or nil
+  if type(data) ~= "table" then
+    return nil
+  end
+  if ptype == "lxc" then
+    for _, iface in ipairs(data) do
+      local ip = tostring(iface.inet or ""):match("^([%d%.]+)")
+      if iface.name ~= "lo" and usable(ip) then
+        return ip
+      end
+    end
+  else
+    for _, iface in ipairs(data.result or {}) do
+      if iface.name ~= "lo" then
+        for _, addr in ipairs(iface["ip-addresses"] or {}) do
+          if addr["ip-address-type"] == "ipv4" and usable(addr["ip-address"]) then
+            return addr["ip-address"]
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- ── refresh loop ────────────────────────────────────────────────────────────
+
+local function refreshAll()
+  if refreshing then
+    return
+  end
+  refreshing = true
+  local jobs = {}
+  if cfgBool("local_docker", true) then
+    table.insert(jobs, function(done) refreshEngine("docker", done) end)
+  end
+  if cfgBool("local_podman", true) then
+    table.insert(jobs, function(done) refreshEngine("podman", done) end)
+  end
+  if cfgBool("local_libvirt", true) then
+    table.insert(jobs, refreshLibvirt)
+  end
+  table.insert(jobs, refreshProxmox)
+
+  -- a disabled source must not keep showing its old rows
+  local active = {}
+  if cfgBool("local_docker", true) then active.docker = true end
+  if cfgBool("local_podman", true) then active.podman = true end
+  if cfgBool("local_libvirt", true) then active.libvirt = true end
+  if proxmoxBase() ~= nil then active.proxmox = true end
+  for name in pairs(sources) do
+    if not active[name] then
+      sources[name] = nil
+    end
+  end
+
+  local remaining = #jobs
+  local function oneDone()
+    remaining -= 1
+    if remaining == 0 then
+      refreshing = false
+      publish()
+    end
+  end
+  for _, job in ipairs(jobs) do
+    job(oneDone)
+  end
+end
+
+-- The list is only read in full while the panel is open (or just after an
+-- action); with the panel closed the bar counter gets by with a slow poll.
+local function intervalMs()
+  if noctalia.nowMs() < fastUntilMs then
+    return 2000
+  end
+  local key = panelOpen and "refresh_interval" or "idle_refresh_interval"
+  local seconds = tonumber(noctalia.getConfig(key)) or (panelOpen and 5 or 30)
+  return math.max(2, seconds) * 1000
+end
+
+-- ── actions ─────────────────────────────────────────────────────────────────
+
+local function afterAction(ok, what, err)
+  if not ok then
+    noctalia.notifyError("Workloads", `{what}: {trim(err) ~= "" and trim(err) or "failed"}`)
+  end
+  -- states change over a few seconds: poll faster for a while
+  fastUntilMs = noctalia.nowMs() + 12000
+  noctalia.setUpdateInterval(intervalMs())
+  refreshAll()
+end
+
+local function runTerminal(command)
+  if not noctalia.runInTerminal(command) then
+    noctalia.notifyError("Workloads", "could not open a terminal")
+  end
+end
+
+local function sshTo(ip)
+  if not noctalia.commandExists("ssh") then
+    noctalia.notifyError("Workloads", "ssh is not installed")
+    return
+  end
+  runTerminal(shellJoin({ "ssh", `{cfgString("ssh_user", "root")}@{ip}` }))
+end
+
+local function doTerminal(item)
+  if item.source == "docker" or item.source == "podman" then
+    runTerminal(shellJoin({
+      item.source, "exec", "-it", item.id, "sh", "-c",
+      "command -v bash >/dev/null 2>&1 && exec bash || exec sh",
+    }))
+  elseif item.source == "libvirt" then
+    if not noctalia.commandExists("ssh") and not noctalia.commandExists("virsh") then
+      noctalia.notifyError("Workloads", "neither ssh nor virsh is installed")
+      return
+    end
+    local uri = libvirtUri()
+    local script = table.concat({
+      `ip=$(virsh -c {shellQuote(uri)} domifaddr {shellQuote(item.id)} 2>/dev/null`,
+      " | awk '/ipv4/{split($4,a,\"/\");print a[1];exit}');",
+      ` if [ -n "$ip" ]; then exec ssh {shellQuote(cfgString("ssh_user", "root"))}@"$ip";`,
+      ` else exec virsh -c {shellQuote(uri)} console {shellQuote(item.id)}; fi`,
+    })
+    runTerminal(shellJoin({ "sh", "-c", script }))
+  elseif item.source == "proxmox" then
+    local path
+    if item.ptype == "lxc" then
+      path = `/nodes/{item.node}/lxc/{item.id}/interfaces`
+    else
+      path = `/nodes/{item.node}/qemu/{item.id}/agent/network-get-interfaces`
+    end
+    proxmoxRequest("GET", path, function(ok, _status, body)
+      local ip = nil
+      if ok then
+        ip = firstIpv4(noctalia.json.decode(body), item.ptype)
+      end
+      if ip == nil then
+        noctalia.notifyError("Workloads", `no IP address for {item.name}`)
+        return
+      end
+      sshTo(ip)
+    end)
+  end
+end
+
+local function doPower(item, start)
+  local verb = start and "start" or "stop"
+  if item.source == "docker" or item.source == "podman" then
+    noctalia.runAsync({ item.source, verb, item.id }, function(result)
+      afterAction(result ~= nil and result.exitCode == 0, `{verb} {item.name}`, result and result.stderr or "")
+    end, 60000)
+  elseif item.source == "libvirt" then
+    local virVerb = start and "start" or "shutdown"
+    noctalia.runAsync({ "virsh", "-c", libvirtUri(), virVerb, item.id }, function(result)
+      afterAction(result ~= nil and result.exitCode == 0, `{verb} {item.name}`, result and result.stderr or "")
+    end, 60000)
+  elseif item.source == "proxmox" then
+    local action = start and "start" or "shutdown"
+    proxmoxRequest("POST", `/nodes/{item.node}/{item.ptype}/{item.id}/status/{action}`, function(ok, status, body)
+      afterAction(ok, `{verb} {item.name}`, ok and "" or `Proxmox answered {status}`)
+    end)
+  end
+end
+
+local function executeCommand(command)
+  if type(command) ~= "table" then
+    return
+  end
+  -- the same request can arrive twice (state watchers fire on re-set)
+  if command.requestId ~= nil and command.requestId == lastRequestId then
+    return
+  end
+  lastRequestId = command.requestId
+  if command.action == "refresh" then
+    refreshAll()
+    return
+  end
+  local item = findItem(tostring(command.key or ""))
+  if item == nil then
+    return
+  end
+  if command.action == "start" then
+    doPower(item, true)
+  elseif command.action == "stop" then
+    doPower(item, false)
+  elseif command.action == "terminal" then
+    doTerminal(item)
+  end
+end
+
+noctalia.state.watch(COMMAND_KEY, executeCommand)
+noctalia.state.watch("wl_panel_open", function(value)
+  panelOpen = value == true
+  noctalia.setUpdateInterval(intervalMs())
+  if panelOpen then
+    refreshAll() -- fresh data the moment the panel shows
+  end
+end)
+noctalia.setUpdateInterval(intervalMs())
+noctalia.state.set(SNAPSHOT_KEY, snapshot)
+refreshAll()
+
+function update()
+  noctalia.setUpdateInterval(intervalMs())
+  refreshAll()
+end
+
+function onConfigChanged()
+  cachedToken = ""
+  tokenRetryAtMs = 0
+  noctalia.setUpdateInterval(intervalMs())
+  refreshAll()
+end
+
+function onIpc(event, _payload)
+  if event == "refresh" then
+    refreshAll()
+  end
+end

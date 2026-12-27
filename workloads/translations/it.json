@@ -1,0 +1,63 @@
+{
+  "title": "Macchine e container",
+  "widget": {
+    "tooltip": "{running} attivi su {total}"
+  },
+  "panel": {
+    "terminal": "Apri un terminale",
+    "start": "Avvia",
+    "stop": "Ferma",
+    "refresh": "Aggiorna",
+    "search": "Cerca…",
+    "local": "locale",
+    "loading": "Caricamento…",
+    "empty": "Niente da mostrare",
+    "count": "{running} / {total} attivi"
+  },
+  "settings": {
+    "refresh_interval": {
+      "label": "Intervallo (pannello aperto)",
+      "description": "Secondi tra i controlli a pannello aperto; più rapido per qualche secondo dopo un'azione."
+    },
+    "local_docker": {
+      "label": "Docker",
+      "description": "List local Docker containers."
+    },
+    "local_podman": {
+      "label": "Podman",
+      "description": "List local Podman containers."
+    },
+    "local_libvirt": {
+      "label": "libvirt VMs",
+      "description": "List local QEMU/KVM virtual machines with virsh."
+    },
+    "libvirt_uri": {
+      "label": "libvirt connection",
+      "description": "URI passed to virsh -c."
+    },
+    "proxmox_url": {
+      "label": "Proxmox URL",
+      "description": "Base URL of the API, e.g. https://pve.lan:8006. Empty disables Proxmox."
+    },
+    "proxmox_insecure": {
+      "label": "Skip TLS verification",
+      "description": "For a self-signed certificate. Trusted networks only."
+    },
+    "proxmox_token_command": {
+      "label": "Token command",
+      "description": "Command that prints the API token as user@realm!tokenid=secret (pass show ..., secret-tool lookup ...). The token is never stored."
+    },
+    "ssh_user": {
+      "label": "SSH user",
+      "description": "User for the terminal of VMs and LXC guests."
+    },
+    "idle_refresh_interval": {
+      "label": "Intervallo (pannello chiuso)",
+      "description": "Secondi tra i controlli a pannello chiuso: servono solo al contatore nella barra."
+    },
+    "proxmox_enabled": {
+      "label": "Proxmox",
+      "description": "Elenca le macchine di un cluster Proxmox. Spento, l'URL resta salvato ma non viene mai contattato."
+    }
+  }
+}

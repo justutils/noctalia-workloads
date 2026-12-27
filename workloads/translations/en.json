@@ -1,0 +1,63 @@
+{
+  "title": "Workloads",
+  "widget": {
+    "tooltip": "{running} running of {total}"
+  },
+  "panel": {
+    "terminal": "Open a terminal",
+    "start": "Start",
+    "stop": "Stop",
+    "refresh": "Refresh",
+    "search": "Search…",
+    "local": "local",
+    "loading": "Loading…",
+    "empty": "Nothing to show",
+    "count": "{running} / {total} running"
+  },
+  "settings": {
+    "refresh_interval": {
+      "label": "Refresh interval (panel open)",
+      "description": "Seconds between polls while the panel is open; faster for a few seconds after an action."
+    },
+    "local_docker": {
+      "label": "Docker",
+      "description": "List local Docker containers."
+    },
+    "local_podman": {
+      "label": "Podman",
+      "description": "List local Podman containers."
+    },
+    "local_libvirt": {
+      "label": "libvirt VMs",
+      "description": "List local QEMU/KVM virtual machines with virsh."
+    },
+    "libvirt_uri": {
+      "label": "libvirt connection",
+      "description": "URI passed to virsh -c."
+    },
+    "proxmox_url": {
+      "label": "Proxmox URL",
+      "description": "Base URL of the API, e.g. https://pve.lan:8006. Empty disables Proxmox."
+    },
+    "proxmox_insecure": {
+      "label": "Skip TLS verification",
+      "description": "For a self-signed certificate. Trusted networks only."
+    },
+    "proxmox_token_command": {
+      "label": "Token command",
+      "description": "Command that prints the API token as user@realm!tokenid=secret (pass show ..., secret-tool lookup ...). The token is never stored."
+    },
+    "ssh_user": {
+      "label": "SSH user",
+      "description": "User for the terminal of VMs and LXC guests."
+    },
+    "idle_refresh_interval": {
+      "label": "Refresh interval (panel closed)",
+      "description": "Seconds between polls while the panel is closed: only the bar counter needs them."
+    },
+    "proxmox_enabled": {
+      "label": "Proxmox",
+      "description": "List the guests of a Proxmox cluster. Off keeps the URL saved but never contacts it."
+    }
+  }
+}

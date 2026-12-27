@@ -1,0 +1,108 @@
+id = "justutils/workloads"
+name = "Workloads"
+version = "0.1.0"
+plugin_api = 43
+author = "justutils"
+license = "MIT"
+icon = "server-2"
+description = "One list of local containers, local VMs and Proxmox guests, with start/stop and an SSH or exec terminal."
+tags = ["bar", "panel", "service", "development", "system", "utility"]
+dependencies = []
+
+[[setting]]
+key = "refresh_interval"
+type = "int"
+label_key = "settings.refresh_interval.label"
+description_key = "settings.refresh_interval.description"
+default = 5
+min = 2
+max = 60
+
+[[setting]]
+key = "idle_refresh_interval"
+type = "int"
+label_key = "settings.idle_refresh_interval.label"
+description_key = "settings.idle_refresh_interval.description"
+default = 30
+min = 5
+max = 300
+
+[[setting]]
+key = "local_docker"
+type = "bool"
+label_key = "settings.local_docker.label"
+description_key = "settings.local_docker.description"
+default = true
+
+[[setting]]
+key = "local_podman"
+type = "bool"
+label_key = "settings.local_podman.label"
+description_key = "settings.local_podman.description"
+default = true
+
+[[setting]]
+key = "local_libvirt"
+type = "bool"
+label_key = "settings.local_libvirt.label"
+description_key = "settings.local_libvirt.description"
+default = true
+
+[[setting]]
+key = "libvirt_uri"
+type = "string"
+label_key = "settings.libvirt_uri.label"
+description_key = "settings.libvirt_uri.description"
+default = "qemu:///system"
+
+[[setting]]
+key = "proxmox_enabled"
+type = "bool"
+label_key = "settings.proxmox_enabled.label"
+description_key = "settings.proxmox_enabled.description"
+default = true
+
+[[setting]]
+key = "proxmox_url"
+type = "string"
+label_key = "settings.proxmox_url.label"
+description_key = "settings.proxmox_url.description"
+default = ""
+
+[[setting]]
+key = "proxmox_insecure"
+type = "bool"
+label_key = "settings.proxmox_insecure.label"
+description_key = "settings.proxmox_insecure.description"
+default = false
+
+[[setting]]
+key = "proxmox_token_command"
+type = "string"
+label_key = "settings.proxmox_token_command.label"
+description_key = "settings.proxmox_token_command.description"
+default = ""
+
+[[setting]]
+key = "ssh_user"
+type = "string"
+label_key = "settings.ssh_user.label"
+description_key = "settings.ssh_user.description"
+default = "root"
+
+[[widget]]
+id = "status"
+entry = "widget.luau"
+
+[[panel]]
+id = "manager"
+entry = "panel.luau"
+width = 520
+height = 640
+placement = "floating"
+position = "center"
+open_near_click = true
+
+[[service]]
+id = "workloads"
+entry = "service.luau"
