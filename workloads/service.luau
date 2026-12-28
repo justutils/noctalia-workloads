@@ -464,6 +464,7 @@ local function shortError(err)
     line = line:gsub("^Error response from daemon: ", "")
     line = line:gsub("^failed to set up container networking: ", "")
     line = line:gsub("^failed to create endpoint %S+ on network %S+: ", "")
+    line = line:gsub("^driver failed programming external connectivity on endpoint %S+ %(%x+%): ", "")
     if line ~= "" and line:match("^Error: failed to start containers:") == nil
       and line:match("^failed to start containers:") == nil then
       table.insert(lines, line)
