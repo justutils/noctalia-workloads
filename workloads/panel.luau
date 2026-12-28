@@ -32,6 +32,7 @@ local function matches(item)
   return string.find(string.lower(item.name), needle, 1, true) ~= nil
     or string.find(string.lower(item.host), needle, 1, true) ~= nil
     or string.find(string.lower(item.kind), needle, 1, true) ~= nil
+    or string.find(string.lower(item.stack or ""), needle, 1, true) ~= nil
 end
 
 local function badge(kind)
@@ -65,7 +66,7 @@ local function itemRow(item)
   return ui.row({
     key = item.key,
     gap = 10,
-    paddingH = 12,
+    paddingH = item.stack ~= nil and 24 or 12,
     paddingV = 8,
     radius = 12,
     align = "center",
@@ -86,9 +87,51 @@ local function itemRow(item)
   })
 end
 
+-- Header of a compose stack: the counts cover the whole stack, also when the
+-- search hides some of its containers.
+local function stackRow(stack)
+  local running, total = 0, 0
+  for _, item in ipairs(snapshot.items or {}) do
+    if item.stack == stack then
+      total += 1
+      if item.running then
+        running += 1
+      end
+    end
+  end
+  local buttons = {}
+  if running < total then
+    table.insert(buttons, ui.button({
+      key = `sp-{stack}`,
+      glyph = "player-play",
+      variant = "ghost",
+      controlSize = "sm",
+      tooltip = noctalia.tr("panel.stack_start"),
+      onClick = function() send("stack_start", stack) end,
+    }))
+  end
+  if running > 0 then
+    table.insert(buttons, ui.button({
+      key = `ss-{stack}`,
+      glyph = "player-stop",
+      variant = "ghost",
+      controlSize = "sm",
+      tooltip = noctalia.tr("panel.stack_stop"),
+      onClick = function() send("stack_stop", stack) end,
+    }))
+  end
+  return ui.row({ key = `s-{stack}`, gap = 10, paddingH = 12, paddingV = 4, align = "center" }, {
+    ui.glyph({ name = "stack-2", size = 18, color = running > 0 and "primary" or "outline" }),
+    ui.label({ text = stack, fontWeight = "bold", color = "on_surface", maxLines = 1, flexGrow = 1 }),
+    ui.label({ text = noctalia.tr("panel.count", { running = running, total = total }), fontSize = 11, color = "outline" }),
+    ui.row({ gap = 2, align = "center" }, buttons),
+  })
+end
+
 local function list()
   local children = {}
   local lastHost = nil
+  local lastStack = nil
   local shown = 0
   for _, item in ipairs(snapshot.items or {}) do
     if matches(item) then
@@ -103,6 +146,10 @@ local function list()
           color = "outline",
         }))
       end
+      if item.stack ~= nil and item.stack ~= lastStack then
+        table.insert(children, stackRow(item.stack))
+      end
+      lastStack = item.stack
       table.insert(children, itemRow(item))
     end
   end
