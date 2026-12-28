@@ -137,6 +137,7 @@ render = function()
       ui.label({ text = noctalia.tr("title"), fontSize = 17, fontWeight = "bold", flexGrow = 1 }),
       ui.label({ text = noctalia.tr("panel.count", { running = running, total = total }), color = "primary", fontSize = 12 }),
       ui.button({ glyph = "refresh", variant = "ghost", controlSize = "sm", tooltip = noctalia.tr("panel.refresh"), onClick = function() send("refresh", "") end }),
+      ui.button({ glyph = "settings", variant = "ghost", controlSize = "sm", tooltip = noctalia.tr("panel.settings"), onClick = function() noctalia.openSettings() end }),
     }),
     ui.input({
       key = "query",
