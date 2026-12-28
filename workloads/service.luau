@@ -455,9 +455,27 @@ end
 
 -- ── actions ─────────────────────────────────────────────────────────────────
 
+-- A toast only has room for a few lines and docker puts the actual cause last:
+-- drop its boilerplate so the cause is not the part that gets cut.
+local function shortError(err)
+  local lines = {}
+  for line in (tostring(err or "") .. "\n"):gmatch("(.-)\n") do
+    line = trim(line)
+    line = line:gsub("^Error response from daemon: ", "")
+    line = line:gsub("^failed to set up container networking: ", "")
+    line = line:gsub("^failed to create endpoint %S+ on network %S+: ", "")
+    if line ~= "" and line:match("^Error: failed to start containers:") == nil
+      and line:match("^failed to start containers:") == nil then
+      table.insert(lines, line)
+    end
+  end
+  return #lines > 0 and table.concat(lines, "\n") or "failed"
+end
+
 local function afterAction(ok, what, err)
   if not ok then
-    noctalia.notifyError("Workloads", `{what}: {trim(err) ~= "" and trim(err) or "failed"}`)
+    noctalia.log(`workloads: {what} failed: {trim(err)}`)
+    noctalia.notifyError("Workloads", `{what}: {shortError(err)}`)
   end
   -- states change over a few seconds: poll faster for a while
   fastUntilMs = noctalia.nowMs() + 12000
