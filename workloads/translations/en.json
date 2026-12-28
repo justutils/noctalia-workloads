@@ -7,6 +7,8 @@
     "terminal": "Open a terminal",
     "start": "Start",
     "stop": "Stop",
+    "stack_start": "Start the whole stack",
+    "stack_stop": "Stop the whole stack",
     "refresh": "Refresh",
     "settings": "Settings",
     "search": "Search…",

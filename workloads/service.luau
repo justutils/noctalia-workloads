@@ -69,7 +69,8 @@ local function publish()
       errors[name] = source.error
     end
   end
-  -- "locale" first, then the other hosts alphabetically; by name inside a host
+  -- "locale" first, then the other hosts alphabetically; by name inside a host,
+  -- with the containers of a compose stack kept together under the stack name
   table.sort(items, function(a, b)
     if a.host ~= b.host then
       if a.host == "locale" then
@@ -78,6 +79,15 @@ local function publish()
         return false
       end
       return a.host < b.host
+    end
+    local stackA, stackB = a.stack or "", b.stack or ""
+    if stackA ~= stackB then
+      local groupA = string.lower(stackA ~= "" and stackA or a.name)
+      local groupB = string.lower(stackB ~= "" and stackB or b.name)
+      if groupA ~= groupB then
+        return groupA < groupB
+      end
+      return stackA < stackB
     end
     return string.lower(a.name) < string.lower(b.name)
   end)
@@ -136,6 +146,19 @@ end
 
 -- ── docker / podman ─────────────────────────────────────────────────────────
 
+-- The compose project a docker container belongs to. One-off containers
+-- (`compose run`) are left out: compose start/stop does not touch them.
+local function composeStack(bin, labels)
+  if bin ~= "docker" or type(labels) ~= "string" then
+    return nil
+  end
+  labels = "," .. labels
+  if labels:find(",com.docker.compose.oneoff=True", 1, true) ~= nil then
+    return nil
+  end
+  return labels:match(",com%.docker%.compose%.project=([^,]+)")
+end
+
 local function queryEngine(bin, done)
   local started = noctalia.runAsync({ bin, "ps", "-a", "--format", "{{json .}}" }, function(result)
     local items = {}
@@ -161,6 +184,7 @@ local function queryEngine(bin, done)
               host = "locale",
               running = tostring(row.State or "") == "running",
               detail = hostPort or tostring(row.Image or ""),
+              stack = composeStack(bin, row.Labels),
             })
           end
         end
@@ -557,6 +581,28 @@ local function doPower(item, start)
   end
 end
 
+-- Compose finds the containers by project name, so the compose file is not
+-- needed, and it follows depends_on for the order.
+local function doStackPower(stack, start)
+  local known = false
+  for _, item in ipairs(snapshot.items) do
+    if item.stack == stack then
+      known = true
+      break
+    end
+  end
+  if not known then
+    return
+  end
+  local verb = start and "start" or "stop"
+  local started = noctalia.runAsync({ "docker", "compose", "--progress", "quiet", "-p", stack, verb }, function(result)
+    afterAction(result ~= nil and result.exitCode == 0, `{verb} {stack}`, result and result.stderr or "")
+  end, 180000)
+  if not started then
+    afterAction(false, `{verb} {stack}`, "could not run docker compose")
+  end
+end
+
 local function executeCommand(command)
   if type(command) ~= "table" then
     return
@@ -568,6 +614,10 @@ local function executeCommand(command)
   lastRequestId = command.requestId
   if command.action == "refresh" then
     refreshAll()
+    return
+  end
+  if command.action == "stack_start" or command.action == "stack_stop" then
+    doStackPower(tostring(command.key or ""), command.action == "stack_start")
     return
   end
   local item = findItem(tostring(command.key or ""))

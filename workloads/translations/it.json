@@ -7,6 +7,8 @@
     "terminal": "Apri un terminale",
     "start": "Avvia",
     "stop": "Ferma",
+    "stack_start": "Avvia tutto lo stack",
+    "stack_stop": "Ferma tutto lo stack",
     "refresh": "Aggiorna",
     "settings": "Impostazioni",
     "search": "Cerca…",
