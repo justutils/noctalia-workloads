@@ -12,21 +12,22 @@ A [Noctalia](https://github.com/noctalia-dev/noctalia-shell) plugin that lists l
 
 ## Install
 
-Clone the repo and add the `workloads` folder as a local source:
+Add this repo as a source, then enable the plugin:
 
 ```sh
-git clone https://github.com/justutils/noctalia-workloads
-noctalia msg plugins source add workloads path "$PWD/noctalia-workloads"
+noctalia msg plugins source add justutils git https://github.com/justutils/noctalia-workloads
 noctalia msg plugins enable justutils/workloads
 ```
 
-Then add `justutils/workloads:status` to a bar section.
+Then add `justutils/workloads:status` to a bar section. Noctalia shows the source name, `justutils`, as the badge next to the plugin.
+
+To work on the plugin, clone the repo and add the clone as a local source instead: `noctalia msg plugins source add justutils path "$PWD/noctalia-workloads"`.
 
 ## Versions
 
-Noctalia shows the installed version next to the plugin name in its settings. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and the [releases](https://github.com/justutils/noctalia-workloads/releases) page has every tagged version. To update, run `git pull` in the clone.
+Noctalia shows the installed version next to the plugin name in its settings. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and the [releases](https://github.com/justutils/noctalia-workloads/releases) page has every tagged version. Noctalia updates git sources by itself unless `auto_update` is changed; to update at once, run `noctalia msg plugins update justutils`.
 
-To release, change `version` in `workloads/plugin.toml` and add its section to `CHANGELOG.md`. Once merged, the workflow creates the tag and the release.
+To release, change `version` in `workloads/plugin.toml` and `catalog.toml`, and add its section to `CHANGELOG.md`. Once merged, the workflow creates the tag and the release.
 
 ## Proxmox
 
