@@ -15,7 +15,10 @@
     "local": "local",
     "loading": "Loading…",
     "empty": "Nothing to show",
-    "count": "{running} / {total} running"
+    "count": "{running} / {total} running",
+    "not_started": "not started",
+    "compose_up": "Create and start in a terminal",
+    "press_enter": "Press Enter to close"
   },
   "settings": {
     "refresh_interval": {
@@ -61,6 +64,14 @@
     "proxmox_enabled": {
       "label": "Proxmox",
       "description": "List the guests of a Proxmox cluster. Off keeps the URL saved but never contacts it."
+    },
+    "compose_dirs": {
+      "label": "Compose folders",
+      "description": "Base folders searched for compose projects that are not started yet, up to 4 levels deep. Add one per location, e.g. ~/projects and /mnt/work."
     }
+  },
+  "errors": {
+    "compose_dir_missing": "folder not found: {dirs}",
+    "compose_name_taken": "A stack named {name} already exists in {dir}. Set a different \"name:\" in the compose file."
   }
 }

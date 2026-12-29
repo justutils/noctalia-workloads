@@ -10,6 +10,7 @@ local BADGE = {
   docker = { label = "docker", glyph = "brand-docker", color = "#5aa0d8" },
   podman = { label = "podman", glyph = "container", color = "#b48ad8" },
   lxc = { label = "lxc", glyph = "box", color = "#e0a85a" },
+  compose = { label = "compose", glyph = "stack-2", color = "outline" },
   vm = { label = "vm", glyph = "device-desktop", color = "primary" },
 }
 
@@ -33,6 +34,7 @@ local function matches(item)
     or string.find(string.lower(item.host), needle, 1, true) ~= nil
     or string.find(string.lower(item.kind), needle, 1, true) ~= nil
     or string.find(string.lower(item.stack or ""), needle, 1, true) ~= nil
+    or (item.kind == "compose" and string.find(string.lower(item.detail), needle, 1, true) ~= nil)
 end
 
 local function badge(kind)
@@ -44,6 +46,11 @@ end
 
 local function itemRow(item)
   local buttons = {}
+  local isProject = item.kind == "compose" -- on disk only, no containers yet
+  local detail = item.detail or ""
+  if isProject then
+    detail = `{noctalia.tr("panel.not_started")} · {detail}`
+  end
   if item.running then
     table.insert(buttons, ui.button({
       key = `t-{item.key}`,
@@ -59,8 +66,8 @@ local function itemRow(item)
     glyph = item.running and "player-stop" or "player-play",
     variant = "ghost",
     controlSize = "sm",
-    tooltip = item.running and noctalia.tr("panel.stop") or noctalia.tr("panel.start"),
-    onClick = function() send(item.running and "stop" or "start", item.key) end,
+    tooltip = noctalia.tr(isProject and "panel.compose_up" or item.running and "panel.stop" or "panel.start"),
+    onClick = function() send(isProject and "compose_up" or item.running and "stop" or "start", item.key) end,
   }))
 
   return ui.row({
@@ -80,7 +87,7 @@ local function itemRow(item)
         color = item.running and "on_surface" or "on_surface_variant",
         maxLines = 1,
       }),
-      ui.label({ text = item.detail or "", fontSize = 11, color = "outline", maxLines = 1, visible = (item.detail or "") ~= "" }),
+      ui.label({ text = detail, fontSize = 11, color = "outline", maxLines = 1, visible = detail ~= "" }),
     }),
     badge(item.kind),
     ui.row({ gap = 2, align = "center" }, buttons),

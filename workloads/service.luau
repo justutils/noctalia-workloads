@@ -23,6 +23,9 @@ local cachedToken = ""
 local tokenRetryAtMs = 0
 local panelOpen = false
 local lastRequestId = nil
+local projects = {} -- compose projects found on disk: { name, dir, realDir }
+local missingDirs = {} -- configured compose folders that do not exist
+local scanGeneration = 0
 
 local function trim(value)
   return noctalia.string.trim(tostring(value or ""))
@@ -58,6 +61,36 @@ end
 
 -- ── snapshot ────────────────────────────────────────────────────────────────
 
+-- Projects on disk whose containers do not exist (never started, or after a
+-- `down`). Only when docker answered: otherwise every project would look so.
+local function idleProjects()
+  local rows = {}
+  if sources.docker == nil or not sources.docker.ok then
+    return rows
+  end
+  local existing = {}
+  for _, item in ipairs(sources.docker.items) do
+    if item.stackDir ~= nil then
+      existing[item.stackDir] = true
+    end
+  end
+  for _, project in ipairs(projects) do
+    if not existing[project.dir] and not existing[project.realDir] then
+      table.insert(rows, {
+        key = `compose:{project.dir}`,
+        source = "compose",
+        kind = "compose",
+        id = project.dir,
+        name = project.name,
+        host = "locale",
+        running = false,
+        detail = project.dir,
+      })
+    end
+  end
+  return rows
+end
+
 local function publish()
   local items = {}
   local errors = {}
@@ -68,6 +101,13 @@ local function publish()
     if source.error ~= nil and source.error ~= "" then
       errors[name] = source.error
     end
+  end
+  local total = #items -- a project without containers is not a workload yet
+  for _, item in ipairs(idleProjects()) do
+    table.insert(items, item)
+  end
+  if #missingDirs > 0 then
+    errors.compose = noctalia.tr("errors.compose_dir_missing", { dirs = table.concat(missingDirs, ", ") })
   end
   -- "locale" first, then the other hosts alphabetically; by name inside a host,
   -- with the containers of a compose stack kept together under the stack name
@@ -100,7 +140,7 @@ local function publish()
   snapshot.items = items
   snapshot.errors = errors
   snapshot.running = running
-  snapshot.total = #items
+  snapshot.total = total
   snapshot.loading = false
   snapshot.updatedAt = os.time()
   snapshot.revision += 1
@@ -160,6 +200,7 @@ local function composeStack(bin, labels)
 end
 
 local function queryEngine(bin, done)
+  local ok = false
   local started = noctalia.runAsync({ bin, "ps", "-a", "--format", "{{json .}}" }, function(result)
     local items = {}
     if result == nil or result.exitCode ~= 0 or result.timedOut then
@@ -167,6 +208,7 @@ local function queryEngine(bin, done)
       -- a red icon: the source just has nothing to show
       noctalia.log(`workloads: {bin} ps failed: {trim(result and result.stderr or "")}`)
     else
+      ok = true
       for line in (result.stdout .. "\n"):gmatch("(.-)\n") do
         line = trim(line)
         if line ~= "" then
@@ -185,12 +227,14 @@ local function queryEngine(bin, done)
               running = tostring(row.State or "") == "running",
               detail = hostPort or tostring(row.Image or ""),
               stack = composeStack(bin, row.Labels),
+              stackDir = composeStack(bin, row.Labels) ~= nil
+                and ("," .. row.Labels):match(",com%.docker%.compose%.project%.working_dir=([^,]+)") or nil,
             })
           end
         end
       end
     end
-    sources[bin] = { items = items, error = "" }
+    sources[bin] = { items = items, error = "", ok = ok }
     done()
   end, 10000)
   if not started then
@@ -217,6 +261,90 @@ local function refreshEngine(bin, done)
     return
   end
   queryEngine(bin, done)
+end
+
+-- ── compose projects on disk ────────────────────────────────────────────────
+
+-- Hidden folders, node_modules and vendor are skipped: packages ship compose
+-- files of their own. Prints: missing<TAB>dir, or
+-- project<TAB>dir<TAB>real dir<TAB>COMPOSE_PROJECT_NAME<TAB>name from the file
+local SCAN_SCRIPT = [=[
+for r do
+  if [ -d "$r" ]; then
+    find -H "$r" -mindepth 1 -maxdepth 5 \( -name '.?*' -o -name node_modules -o -name vendor \) -prune \
+      -o -type f \( -name compose.yaml -o -name compose.yml -o -name docker-compose.yaml -o -name docker-compose.yml \) \
+      -print 2>/dev/null
+  else
+    printf 'missing\t%s\n' "$r"
+  fi
+done | head -n 500 | while IFS= read -r f; do
+  case "$f" in missing*) printf '%s\n' "$f"; continue ;; esac
+  d=${f%/*}
+  real=$(cd "$d" 2>/dev/null && pwd -P) || continue
+  env=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$d/.env" 2>/dev/null | head -n 1)
+  name=$(sed -n 's/^name:[[:space:]]*//p' "$f" 2>/dev/null | head -n 1)
+  printf 'project\t%s\t%s\t%s\t%s\n' "$d" "$real" "$env" "$name"
+done
+]=]
+
+-- Same precedence as compose: .env, then `name:` in the file, then the folder.
+local function projectName(dir, envName, fileName)
+  for _, raw in ipairs({ envName, fileName }) do
+    local name = trim((raw:gsub("%s+#.*$", ""))):gsub("^[\"'](.*)[\"']$", "%1")
+    if name:match("^[a-z0-9][a-z0-9_-]*$") ~= nil then
+      return name
+    end
+  end
+  local base = dir:match("([^/]+)/*$") or dir
+  local name = string.lower(base):gsub("[^a-z0-9_-]", ""):gsub("^[_-]+", "")
+  return name ~= "" and name or base
+end
+
+local function scanProjects()
+  scanGeneration += 1
+  local generation = scanGeneration
+  local argv = { "sh", "-c", SCAN_SCRIPT, "sh" }
+  local configured = noctalia.getConfig("compose_dirs")
+  if type(configured) == "table" then
+    for _, dir in ipairs(configured) do
+      dir = trim(dir)
+      if dir ~= "" then
+        dir = noctalia.expandPath(dir)
+        table.insert(argv, #dir > 1 and (dir:gsub("/+$", "")) or dir)
+      end
+    end
+  end
+  if #argv == 4 or not cfgBool("local_docker", true) or not noctalia.commandExists("docker") then
+    projects = {}
+    missingDirs = {}
+    return
+  end
+  noctalia.runAsync(argv, function(result)
+    if generation ~= scanGeneration then
+      return
+    end
+    if result == nil or result.exitCode ~= 0 or result.timedOut then
+      noctalia.log(`workloads: compose scan failed: {trim(result and result.stderr or "")}`)
+      return
+    end
+    local found, missing, seen = {}, {}, {}
+    for line in result.stdout:gmatch("[^\n]+") do
+      local dir, realDir, envName, fileName = line:match("^project\t([^\t]+)\t([^\t]+)\t([^\t]*)\t(.*)$")
+      if dir ~= nil then
+        if not seen[realDir] then
+          seen[realDir] = true
+          table.insert(found, { name = projectName(dir, envName, fileName), dir = dir, realDir = realDir })
+        end
+      else
+        table.insert(missing, line:match("^missing\t(.*)$"))
+      end
+    end
+    projects = found
+    missingDirs = missing
+    if not refreshing then
+      publish()
+    end
+  end, 20000)
 end
 
 -- ── libvirt ─────────────────────────────────────────────────────────────────
@@ -597,10 +725,28 @@ local function doStackPower(stack, start)
   local verb = start and "start" or "stop"
   local started = noctalia.runAsync({ "docker", "compose", "--progress", "quiet", "-p", stack, verb }, function(result)
     afterAction(result ~= nil and result.exitCode == 0, `{verb} {stack}`, result and result.stderr or "")
-  end, 180000)
+  end, 60000) -- the longest the shell allows
   if not started then
     afterAction(false, `{verb} {stack}`, "could not run docker compose")
   end
+end
+
+-- The first `up` may pull, build or fail on a missing .env: it runs in a
+-- terminal, where all of that is visible.
+local function doComposeUp(item)
+  -- compose tells projects apart by name only: a second one with the same name
+  -- would replace the containers of the first
+  for _, other in ipairs(snapshot.items) do
+    if other.stack == item.name then
+      noctalia.notifyError("Workloads", noctalia.tr("errors.compose_name_taken", { name = item.name, dir = other.stackDir or "?" }))
+      return
+    end
+  end
+  runTerminal(shellJoin({
+    "sh", "-c",
+    'cd "$1" && docker compose up -d; printf "\\n%s" "$2"; read -r _',
+    "sh", item.id, noctalia.tr("panel.press_enter"),
+  }))
 end
 
 local function executeCommand(command)
@@ -613,6 +759,7 @@ local function executeCommand(command)
   end
   lastRequestId = command.requestId
   if command.action == "refresh" then
+    scanProjects()
     refreshAll()
     return
   end
@@ -624,7 +771,9 @@ local function executeCommand(command)
   if item == nil then
     return
   end
-  if command.action == "start" then
+  if command.action == "compose_up" and item.source == "compose" then
+    doComposeUp(item)
+  elseif command.action == "start" then
     doPower(item, true)
   elseif command.action == "stop" then
     doPower(item, false)
@@ -638,6 +787,7 @@ noctalia.state.watch("wl_panel_open", function(value)
   panelOpen = value == true
   noctalia.setUpdateInterval(intervalMs())
   if panelOpen then
+    scanProjects()
     refreshAll() -- fresh data the moment the panel shows
   end
 end)
@@ -653,6 +803,7 @@ end
 function onConfigChanged()
   cachedToken = ""
   tokenRetryAtMs = 0
+  scanProjects()
   noctalia.setUpdateInterval(intervalMs())
   refreshAll()
 end

@@ -5,7 +5,8 @@ A [Noctalia](https://github.com/noctalia-dev/noctalia-shell) plugin that lists l
 - Sources: Docker, Podman, libvirt (`virsh`), Proxmox VE API (QEMU VMs and LXC). Each source can be switched off in the plugin settings.
 - Bar widget: server icon with the number of running workloads. Left click opens the panel, right click refreshes.
 - Panel: live search, grouped by host, kind icon, start/stop, terminal button.
-- Compose stacks: Docker containers created by Compose are grouped under their stack, with start/stop for the whole stack. The stack must already exist; build and first `up` stay in the terminal. Needs the `docker compose` plugin.
+- Compose stacks: Docker containers created by Compose are grouped under their stack, with start/stop for the whole stack. Needs the `docker compose` plugin.
+- Compose projects not started yet: add one or more base folders to `compose_dirs` and their compose projects are listed too, up to 4 levels deep. Start opens a terminal with `docker compose up -d`. Folders are searched when the panel opens and on refresh.
 - Terminal: `docker/podman exec` for containers, `ssh` for libvirt VMs and Proxmox guests (IP read from the API or libvirt).
 - Docker and libvirt are queried only while their systemd unit is already active, so the plugin never wakes a socket-activated daemon.
 
