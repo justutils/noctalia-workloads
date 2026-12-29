@@ -1,5 +1,5 @@
-# Checks every pull request and push. On the default branch, a version in
-# workloads/plugin.toml that has no tag yet is then tagged and released.
+# Checks every pull request and push. On the default branch, the shared workflow
+# of the organization then tags and releases a new version in plugin.toml.
 name: Check and release
 
 on:
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check manifest, changelog and translations
+      - name: Check translations
         run: python3 .github/scripts/check.py
       - name: Check Luau syntax
         run: |
@@ -32,21 +32,8 @@ jobs:
 
   release:
     needs: check
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency: release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tag and release a new version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(python3 .github/scripts/check.py "$RUNNER_TEMP/notes.md")
-          tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists, nothing to release"
-            exit 0
-          fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+    uses: justutils/.github/.github/workflows/release.yml@master
+    with:
+      version-file: workloads/plugin.toml
