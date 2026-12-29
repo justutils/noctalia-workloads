@@ -25,6 +25,15 @@ local function send(action, key)
   })
 end
 
+local HOME = noctalia.expandPath("~")
+
+local function shortPath(path)
+  if path == HOME or path:sub(1, #HOME + 1) == HOME .. "/" then
+    return "~" .. path:sub(#HOME + 1)
+  end
+  return path
+end
+
 local function matches(item)
   if query == "" then
     return true
@@ -34,6 +43,7 @@ local function matches(item)
     or string.find(string.lower(item.host), needle, 1, true) ~= nil
     or string.find(string.lower(item.kind), needle, 1, true) ~= nil
     or string.find(string.lower(item.stack or ""), needle, 1, true) ~= nil
+    or string.find(string.lower(item.stackDir or ""), needle, 1, true) ~= nil
     or (item.kind == "compose" and string.find(string.lower(item.detail), needle, 1, true) ~= nil)
 end
 
@@ -49,7 +59,7 @@ local function itemRow(item)
   local isProject = item.kind == "compose" -- on disk only, no containers yet
   local detail = item.detail or ""
   if isProject then
-    detail = `{noctalia.tr("panel.not_started")} · {detail}`
+    detail = `{noctalia.tr("panel.not_started")} · {shortPath(detail)}`
   end
   if item.running then
     table.insert(buttons, ui.button({
@@ -98,9 +108,11 @@ end
 -- search hides some of its containers.
 local function stackRow(stack)
   local running, total = 0, 0
+  local dir = ""
   for _, item in ipairs(snapshot.items or {}) do
     if item.stack == stack then
       total += 1
+      dir = item.stackDir or dir
       if item.running then
         running += 1
       end
@@ -129,7 +141,10 @@ local function stackRow(stack)
   end
   return ui.row({ key = `s-{stack}`, gap = 10, paddingH = 12, paddingV = 4, align = "center" }, {
     ui.glyph({ name = "stack-2", size = 18, color = running > 0 and "primary" or "outline" }),
-    ui.label({ text = stack, fontWeight = "bold", color = "on_surface", maxLines = 1, flexGrow = 1 }),
+    ui.column({ flexGrow = 1, gap = 1 }, {
+      ui.label({ text = stack, fontWeight = "bold", color = "on_surface", maxLines = 1 }),
+      ui.label({ text = shortPath(dir), fontSize = 11, color = "outline", maxLines = 1, visible = dir ~= "" }),
+    }),
     ui.label({ text = noctalia.tr("panel.count", { running = running, total = total }), fontSize = 11, color = "outline" }),
     ui.row({ gap = 2, align = "center" }, buttons),
   })
