@@ -1,0 +1,14 @@
+# Index that Noctalia reads when this repository is added as a git source.
+# Every value is the same as in the plugin's own plugin.toml; CI checks it.
+
+[[plugin]]
+id = "justutils/workloads"
+name = "Workloads"
+version = "0.2.0"
+author = "justutils"
+license = "MIT"
+icon = "server-2"
+description = "One list of local containers, local VMs and Proxmox guests, with start/stop and an SSH or exec terminal."
+plugin_api = 43
+tags = ["bar", "panel", "service", "development", "system", "utility"]
+dependencies = []
