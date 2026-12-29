@@ -35,6 +35,13 @@ description_key = "settings.local_docker.description"
 default = true
 
 [[setting]]
+key = "compose_dirs"
+type = "string_list"
+label_key = "settings.compose_dirs.label"
+description_key = "settings.compose_dirs.description"
+default = []
+
+[[setting]]
 key = "local_podman"
 type = "bool"
 label_key = "settings.local_podman.label"

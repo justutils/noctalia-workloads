@@ -15,7 +15,10 @@
     "local": "locale",
     "loading": "Caricamento…",
     "empty": "Niente da mostrare",
-    "count": "{running} / {total} attivi"
+    "count": "{running} / {total} attivi",
+    "not_started": "da avviare",
+    "compose_up": "Crea e avvia in un terminale",
+    "press_enter": "Premi Invio per chiudere"
   },
   "settings": {
     "refresh_interval": {
@@ -61,6 +64,14 @@
     "proxmox_enabled": {
       "label": "Proxmox",
       "description": "Elenca le macchine di un cluster Proxmox. Spento, l'URL resta salvato ma non viene mai contattato."
+    },
+    "compose_dirs": {
+      "label": "Cartelle Compose",
+      "description": "Cartelle base in cui cercare i progetti Compose non ancora avviati, fino a 4 livelli. Aggiungine una per posizione, ad esempio ~/progetti e /mnt/lavoro."
     }
+  },
+  "errors": {
+    "compose_dir_missing": "cartella non trovata: {dirs}",
+    "compose_name_taken": "Esiste già uno stack di nome {name} in {dir}. Imposta un \"name:\" diverso nel file compose."
   }
 }
