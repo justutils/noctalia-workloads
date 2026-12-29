@@ -34,6 +34,6 @@ jobs:
     needs: check
     permissions:
       contents: write
-    uses: justutils/.github/.github/workflows/release.yml@claude/friendly-shannon-0hc6dm
+    uses: justutils/.github/.github/workflows/release.yml@master
     with:
       version-file: workloads/plugin.toml
