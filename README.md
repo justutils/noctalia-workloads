@@ -22,6 +22,12 @@ noctalia msg plugins enable justutils/workloads
 
 Then add `justutils/workloads:status` to a bar section.
 
+## Versions
+
+Noctalia shows the installed version next to the plugin name in its settings. [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and the [releases](https://github.com/justutils/noctalia-workloads/releases) page has every tagged version. To update, run `git pull` in the clone.
+
+To release, change `version` in `workloads/plugin.toml` and add its section to `CHANGELOG.md`. Once merged, the workflow creates the tag and the release.
+
 ## Proxmox
 
 Set `proxmox_url` (e.g. `https://pve.lan:8006`) and `proxmox_token_command`, a command that prints the API token as `user@realm!tokenid=secret` (e.g. `pass show pve/token`). The token is kept in memory only and never written to the configuration. Enable `proxmox_insecure` for self-signed certificates.
