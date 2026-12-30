@@ -31,7 +31,51 @@ To release, change `version` in `workloads/plugin.toml` and `catalog.toml`, and 
 
 ## Proxmox
 
-Set `proxmox_url` (e.g. `https://pve.lan:8006`) and `proxmox_token_command`, a command that prints the API token as `user@realm!tokenid=secret` (e.g. `pass show pve/token`). The token is kept in memory only and never written to the configuration. Enable `proxmox_insecure` for self-signed certificates.
+Set `proxmox_url` (e.g. `https://pve.lan:8006`) and `proxmox_token_command`, a command that prints the API token as `user@realm!tokenid=secret`. Enable `proxmox_insecure` for self-signed certificates.
+
+The plugin saves only the command. The token is kept in memory and never written to the configuration, so the settings can be shared between computers. Do not put the token itself in the command, for example with `echo`: it would end up in the configuration in clear text.
+
+Any command that prints the token works, such as `pass show pve/token`. If you have no password manager, use one of the two ways below, once on each computer.
+
+### Token in the keyring
+
+The token is stored encrypted. This needs `secret-tool` and a running keyring, such as GNOME Keyring.
+
+| Distribution | Install `secret-tool` |
+| --- | --- |
+| Arch | `sudo pacman -S libsecret` |
+| Fedora | `sudo dnf install libsecret` |
+| Debian, Ubuntu | `sudo apt install libsecret-tools` |
+
+Save the token. The command asks for it:
+
+```sh
+secret-tool store --label="Proxmox" service workloads account proxmox
+```
+
+Then set `proxmox_token_command` to:
+
+```sh
+secret-tool lookup service workloads account proxmox
+```
+
+If the keyring is locked after login, it may ask for its password. With GNOME Keyring, make **Login** the default keyring in Seahorse, so that it is unlocked at login.
+
+### Token in a file
+
+Nothing to install, but the token is on disk in clear text. Create a file that only you can read:
+
+```sh
+install -Dm600 /dev/null ~/.local/share/proxmox-token
+```
+
+Open it in an editor, write the token and save. Then set `proxmox_token_command` to:
+
+```sh
+cat ~/.local/share/proxmox-token
+```
+
+Keep the file out of backups and dotfiles.
 
 ## Requirements
 
